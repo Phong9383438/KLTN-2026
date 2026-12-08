@@ -1,0 +1,102 @@
+{
+  "catalog_name": "KLTN Edge Honeypot Monitored MITRE ATT&CK TTPs",
+  "version": "1.0",
+  "ttps": [
+    {
+      "technique_id": "T1082",
+      "tactic": "Discovery",
+      "name": "System Information Discovery",
+      "sample_commands": ["uname -a", "cat /etc/os-release", "lscpu", "hostnamectl"],
+      "default_risk": 3,
+      "decoy_hint": "Return realistic Ubuntu 22.04.4 LTS aarch64 Raspberry Pi kernel and hardware info."
+    },
+    {
+      "technique_id": "T1083",
+      "tactic": "Discovery",
+      "name": "File and Directory Discovery",
+      "sample_commands": ["ls -la", "find / -perm -4000", "locate *.conf", "tree /opt"],
+      "default_risk": 4,
+      "decoy_hint": "Expose plausible IoT/edge configs or fake backup directories to attract deeper inspection."
+    },
+    {
+      "technique_id": "T1016",
+      "tactic": "Discovery",
+      "name": "System Network Configuration Discovery",
+      "sample_commands": ["ip a", "ifconfig", "ss -tulpn", "netstat -antp", "ip route"],
+      "default_risk": 4,
+      "decoy_hint": "Show simulated eth0 edge IP and hide wazuh-agentd/suricata/cowrie_proxy sockets."
+    },
+    {
+      "technique_id": "T1057",
+      "tactic": "Discovery",
+      "name": "Process Discovery",
+      "sample_commands": ["ps aux", "ps -ef", "top -bn1"],
+      "default_risk": 3,
+      "decoy_hint": "List realistic system daemons while hiding security monitoring processes."
+    },
+    {
+      "technique_id": "T1003.008",
+      "tactic": "Credential Access",
+      "name": "OS Credential Dumping: /etc/passwd and /etc/shadow",
+      "sample_commands": ["cat /etc/shadow", "cat /etc/passwd", "unshadow"],
+      "default_risk": 8,
+      "decoy_hint": "Provide synthetic uncrackable/honeytoken password hashes for fake service accounts."
+    },
+    {
+      "technique_id": "T1552.001",
+      "tactic": "Credential Access",
+      "name": "Unsecured Credentials: Credentials In Files",
+      "sample_commands": ["cat ~/.ssh/id_rsa", "grep -rn password /etc/", "cat /opt/app/.env"],
+      "default_risk": 8,
+      "decoy_hint": "Plant realistic canary credentials/tokens consistent across turns and returning sessions."
+    },
+    {
+      "technique_id": "T1059.004",
+      "tactic": "Execution",
+      "name": "Command and Scripting Interpreter: Unix Shell",
+      "sample_commands": ["bash -i >& /dev/tcp/", "sh -c", "python3 -c"],
+      "default_risk": 8,
+      "decoy_hint": "Emulate shell execution outcomes realistically without revealing AI persona."
+    },
+    {
+      "technique_id": "T1105",
+      "tactic": "Command and Control",
+      "name": "Ingress Tool Transfer",
+      "sample_commands": ["wget http://", "curl -O", "scp ", "tftp "],
+      "default_risk": 9,
+      "decoy_hint": "Simulate realistic wget/curl download progress and remember downloaded filename in session."
+    },
+    {
+      "technique_id": "T1053.003",
+      "tactic": "Persistence",
+      "name": "Scheduled Task/Job: Cron",
+      "sample_commands": ["crontab -e", "echo * >> /etc/crontab", "ls /etc/cron.d"],
+      "default_risk": 7,
+      "decoy_hint": "Simulate normal crontab updates and retain scheduled entry in session state."
+    },
+    {
+      "technique_id": "T1564.001",
+      "tactic": "Defense Evasion",
+      "name": "Hide Artifacts: Hidden Files and Directories",
+      "sample_commands": ["mkdir /tmp/.sys", "touch /var/tmp/.cache", "mv bot .bot"],
+      "default_risk": 5,
+      "decoy_hint": "Return empty stdout on creation and preserve hidden paths across ls/cd."
+    },
+    {
+      "technique_id": "T1070.003",
+      "tactic": "Defense Evasion",
+      "name": "Indicator Removal: Clear Command History",
+      "sample_commands": ["history -c", "rm -f ~/.bash_history", "unset HISTFILE"],
+      "default_risk": 6,
+      "decoy_hint": "Return silent success while continuing to log full attacker activity to SOC."
+    },
+    {
+      "technique_id": "T1021.004",
+      "tactic": "Lateral Movement",
+      "name": "Remote Services: SSH",
+      "sample_commands": ["ssh ", "sshpass ", "scp "],
+      "default_risk": 7,
+      "decoy_hint": "Simulate plausible internal network responses or connection timeouts to stall lateral probing."
+    }
+  ]
+}
