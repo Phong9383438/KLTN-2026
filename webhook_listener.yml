@@ -8,9 +8,9 @@
   rules:
     - name: Trigger Deception Flow on External Attack
       condition: >-
-        event.payload.rule.level >= 10
-        and event.payload.rule.id not in ["550", "554", "100100", "100101", "100102", "100110", "100111", "100112", "100300"]
+        event.payload.rule.id in ["100200", "5706", "5710", "5712", "5720", "5758", "5760", "5763"]
         and event.payload.srcip is defined
+        and event.payload.srcip not in ["127.0.0.1", "100.96.142.69", "100.127.74.38", "172.31.10.101"]
       throttle:
         once_within: 60 seconds
         group_by_attributes:
