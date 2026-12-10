@@ -1,14 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Kiem tra IP Wazuh Manager truyen vao
-if [ -z "${1:-}" ]; then
-    echo "[!] LOI: Vui long truyen IP Tailscale (hoac LAN) cua Wazuh Manager!"
-    echo "    Cu phap: sudo bash install_telemetry.sh <IP_WAZUH_MANAGER>"
-    exit 1
-fi
-
-WAZUH_MANAGER="$1"
+# Kiem tra IP Wazuh Manager (Server/Controller mac dinh 192.168.137.22)
+WAZUH_MANAGER="${1:-192.168.137.22}"
 ARCH="$(uname -m)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_USER="${SUDO_USER:-$USER}"
@@ -44,7 +38,13 @@ echo "[1/7] Cai dat cac goi phu thuoc, Suricata, Open vSwitch, Docker va Python.
 sudo apt-get update -y
 sudo apt-get install -y \
     curl gnupg apt-transport-https lsb-release jq sqlite3 \
-    suricata openvswitch-switch docker.io python3 python3-pip python3-venv
+    suricata suricata-update openvswitch-switch docker.io python3 python3-pip python3-venv
+
+# Dam bao user admin chay sudo khong can mat khau cho Ansible become: yes tu Server
+if [ "$TARGET_USER" != "root" ]; then
+    echo "$TARGET_USER ALL=(ALL) NOPASSWD: ALL" | sudo tee "/etc/sudoers.d/90-${TARGET_USER}-nopasswd" >/dev/null
+    sudo chmod 440 "/etc/sudoers.d/90-${TARGET_USER}-nopasswd"
+fi
 
 # Ho tro ca Ubuntu 22.04 (docker-compose v1) va Ubuntu 24.04 / Pi 4 (docker compose v2)
 if docker compose version >/dev/null 2>&1; then
@@ -130,17 +130,21 @@ for f in cowrie_proxy.py threat_rag.py ttps_monitored.json requirements.txt; do
     fi
 done
 
+# Tu dong nhan IP LAN cua Edge Node (vd 192.168.137.101, 192.168.137.102) cho cowrie_proxy.py
+EDGE_HOST_IP_CIDR="$(ip -4 -o addr show dev "$NET_IFACE" 2>/dev/null | awk '{print $4; exit}')"
+EDGE_HOST_IP_CIDR="${EDGE_HOST_IP_CIDR:-192.168.137.101/24}"
+EDGE_NODE_NAME="$(hostname)"
+
 if [ -f "$SCRIPT_DIR/.env" ] && [ ! -f "$HONEYPOT_DIR/.env" ]; then
     cp "$SCRIPT_DIR/.env" "$HONEYPOT_DIR/.env"
 elif [ ! -f "$HONEYPOT_DIR/.env" ]; then
     cat <<EOF > "$HONEYPOT_DIR/.env"
-# Dien Gemini API key cua ban vao day truoc khi chay cowrie-proxy.service
-GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.5-flash
-GEMINI_EMBEDDING_MODEL=gemini-embedding-001
-USE_REMOTE_EMBEDDINGS=true
-EDGE_HOSTNAME=edge-gw-01
-EDGE_IP_CIDR=192.168.137.22/24
+# Dien Anthropic Claude API key cua ban vao day truoc khi chay cowrie-proxy.service
+ANTHROPIC_API_KEY=
+CLAUDE_MODEL=claude-haiku-4-5
+USE_REMOTE_EMBEDDINGS=false
+EDGE_HOSTNAME=$EDGE_NODE_NAME
+EDGE_IP_CIDR=$EDGE_HOST_IP_CIDR
 THREAT_DB_PATH=$THREAT_DB_PATH
 ENABLE_HTTP_BRIDGE=false
 EOF
@@ -151,7 +155,7 @@ python3 -m venv "$HONEYPOT_DIR/.venv"
 if [ -f "$HONEYPOT_DIR/requirements.txt" ]; then
     "$HONEYPOT_DIR/.venv/bin/pip" install -r "$HONEYPOT_DIR/requirements.txt"
 else
-    "$HONEYPOT_DIR/.venv/bin/pip" install google-genai pydantic python-dotenv
+    "$HONEYPOT_DIR/.venv/bin/pip" install anthropic pydantic python-dotenv
 fi
 
 chown -R "$TARGET_USER:$TARGET_USER" "$HONEYPOT_DIR"
@@ -262,7 +266,7 @@ echo "3. Image cowrie/cowrie:latest da duoc pre-pull cho Terraform tu Server"
 echo "4. Thu muc log chung: $COWRIE_LOG_DIR"
 echo "5. Threat Memory RAG SQLite DB: $THREAT_DB_PATH"
 echo "6. Dich vu AI Proxy: sudo systemctl status cowrie-proxy"
-echo "   Luu y: Dien GEMINI_API_KEY vao $HONEYPOT_DIR/.env roi restart cowrie-proxy"
+echo "   Luu y: Dien ANTHROPIC_API_KEY vao $HONEYPOT_DIR/.env roi restart cowrie-proxy"
 echo "7. Log day tap trung ve Wazuh Manager ($WAZUH_MANAGER):"
 echo "   - /var/log/suricata/eve.json"
 echo "   - $COWRIE_LOG_DIR/cowrie.json"

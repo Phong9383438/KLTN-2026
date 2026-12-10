@@ -97,6 +97,22 @@
       "sample_commands": ["ssh ", "sshpass ", "scp "],
       "default_risk": 7,
       "decoy_hint": "Simulate plausible internal network responses or connection timeouts to stall lateral probing."
+    },
+    {
+      "technique_id": "T1222.002",
+      "tactic": "Defense Evasion",
+      "name": "File and Directory Permissions Modification: Linux and Mac",
+      "sample_commands": ["chmod +x", "chmod 777", "chown "],
+      "default_risk": 6,
+      "decoy_hint": "Return empty stdout on permission changes and remember executable bit for follow-up runs."
+    },
+    {
+      "technique_id": "T1110",
+      "tactic": "Credential Access",
+      "name": "Brute Force",
+      "sample_commands": ["su ", "sudo ", "hydra ", "sshpass "],
+      "default_risk": 7,
+      "decoy_hint": "Log authentication attempts and emulate realistic PAM/sudo password prompts."
     }
   ]
 }

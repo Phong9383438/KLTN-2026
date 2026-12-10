@@ -1,0 +1,64 @@
+<!-- Luat Wazuh Manager dong bo theo kltn_v1.docx (Muc 3.4, Bang 3.6) -->
+<!-- Ghi chu: Bo xung vao /var/ossec/etc/rules/local_rules.xml tren Server (100.96.142.69) -->
+<group name="cowrie,honeypot,">
+  <rule id="100100" level="5">
+    <decoded_as>json</decoded_as>
+    <field name="telemetry_type">^COWRIE_LOGIN$</field>
+    <description>Cowrie: dang nhap vao honeypot tu $(src_ip) (user=$(username), success=$(success))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <rule id="100101" level="6">
+    <decoded_as>json</decoded_as>
+    <field name="telemetry_type">^COWRIE_COMMAND$</field>
+    <description>Cowrie: lenh duoc nhap trong phien honeypot tu $(src_ip): $(command)</description>
+    <mitre>
+      <id>T1059.004</id>
+    </mitre>
+  </rule>
+
+  <rule id="100102" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="telemetry_type">^COWRIE_DOWNLOAD$</field>
+    <description>Cowrie: tai tep tu ben ngoai vao honeypot ($(url)) tu $(src_ip)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+</group>
+
+<group name="ai_honeypot,cowrie,">
+  <rule id="100110" level="12">
+    <if_sid>100101</if_sid>
+    <field name="ai_analysis.risk_score">^8$|^9$|^10$</field>
+    <description>AI Honeypot [NGUY HIEM] tu $(src_ip): $(ai_analysis.intent) - Lenh: $(command)</description>
+  </rule>
+
+  <rule id="100111" level="12">
+    <if_sid>100101</if_sid>
+    <field name="ai_analysis.intent">^malware_download$</field>
+    <description>AI Honeypot: y dinh tai ma doc tu $(src_ip) - Lenh: $(command)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <rule id="100112" level="10">
+    <if_sid>100101</if_sid>
+    <field name="ai_analysis.intent">^credential_access$</field>
+    <description>AI Honeypot: y dinh truy cap thong tin xac thuc tu $(src_ip) - Lenh: $(command)</description>
+    <mitre>
+      <id>T1552.001</id>
+    </mitre>
+  </rule>
+</group>
+
+<group name="local,suricata,ids,">
+  <rule id="100200" level="10">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature">SCAN</field>
+    <description>HIGH: Suricata Scan Detected - $(alert.signature) from $(src_ip)</description>
+  </rule>
+</group>

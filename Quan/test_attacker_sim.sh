@@ -6,7 +6,7 @@ set -euo pipefail
 # Event-Driven Ansible (webhook_listener.yml -> deploy_deception.yml -> Terraform + OVS)
 # va kiem thu dang nhap / gui lenh vao Cowrie Honeypot.
 
-TARGET_IP="${1:-192.168.137.22}"
+TARGET_IP="${1:-192.168.137.101}"
 HONEYPOT_PORT="${2:-2222}"
 COWRIE_USER="${3:-root}"
 
