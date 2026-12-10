@@ -1,46 +1,75 @@
 ---
-- name: Execute Insider Threat Containment and Ticketing
-  hosts: edge_nodes
+- name: Execute Insider Threat Containment and Ticketing (OVS + iptables)
+  hosts: "{{ target_node | default('pi1') }}:&edge_nodes"
   gather_facts: no
   vars_files:
     - /home/aira/kltn/edge-provisioning/secrets.yml
   vars:
     ticket_dir: /home/aira/kltn/edge-provisioning/tickets
+    controller_ip: "100.96.142.69"
+    fallback_ip: "10.81.23.99"
+
   tasks:
-    - name: Step 1 - Block Insider IP on Open vSwitch (br-edge)
+    - name: Step 1a - Detect Active Non-Controller SSH Session IP (When Alert Lacks srcip)
+      ansible.builtin.shell: >-
+        who --ips | awk '{print $NF}' | tr -d '()' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+        | grep -v -E '^(127\.0\.0\.1|{{ controller_ip | regex_escape }})$' | tail -n 1
+      register: detected_ssh_ip
+      failed_when: false
+      changed_when: false
+      when: attacker_ip == fallback_ip
+
+    - name: Step 1b - Resolve Effective Insider IP
+      ansible.builtin.set_fact:
+        effective_ip: >-
+          {{ (detected_ssh_ip.stdout | trim)
+             if (attacker_ip == fallback_ip and (detected_ssh_ip.stdout | default('') | trim | length > 0))
+             else attacker_ip }}
+
+    - name: Step 2 - Sync OVS/iptables Controller Script to Edge Node
+      ansible.builtin.copy:
+        src: /home/aira/kltn/edge-provisioning/ovs_redirect.py
+        dest: /tmp/ovs_redirect.py
+        mode: '0755'
+
+    - name: Step 3 - Block Insider IP via OVS (priority=200) + iptables
       ansible.builtin.command:
-        cmd: "ovs-ofctl add-flow br-edge priority=200,ip,nw_src={{ attacker_ip }},actions=drop"
+        cmd: >-
+          python3 /tmp/ovs_redirect.py
+          --action drop
+          --attacker {{ effective_ip }}
+          --priority 200
       become: yes
       register: ovs_block_result
 
-    - name: Step 2 - Ensure local Helpdesk tickets directory exists
+    - name: Step 4 - Ensure local Helpdesk tickets directory exists
       delegate_to: localhost
       ansible.builtin.file:
         path: "{{ ticket_dir }}"
         state: directory
         mode: '0755'
 
-    - name: Step 3 - Generate Incident Helpdesk Ticket (JSON)
+    - name: Step 5 - Generate Incident Helpdesk Ticket (JSON)
       delegate_to: localhost
       ansible.builtin.copy:
-        dest: "{{ ticket_dir }}/incident_{{ attacker_ip | replace('.', '_') }}.json"
+        dest: "{{ ticket_dir }}/incident_{{ inventory_hostname }}_{{ effective_ip | replace('.', '_') }}.json"
         content: |
           {
-            "ticket_id": "INC-INSIDER-{{ attacker_ip | replace('.', '') }}",
+            "ticket_id": "INC-INSIDER-{{ inventory_hostname | upper }}-{{ effective_ip | replace('.', '') }}",
             "severity": "CRITICAL",
-            "category": "Insider Threat - Honeyfile Tampering (Wazuh FIM 550/554)",
-            "source_ip": "{{ attacker_ip }}",
-            "target_node": "edge_pi (192.168.137.22)",
-            "action_taken": "Blocked via OVS OpenFlow rule (priority=200, actions=drop on br-edge)",
+            "category": "Insider Threat - Honeyfile Access/Tampering (Wazuh FIM 550/554 & auditd 100300)",
+            "source_ip": "{{ effective_ip }}",
+            "target_node": "{{ inventory_hostname }} ({{ ansible_host }})",
+            "action_taken": "Blocked via OVS OpenFlow (priority=200) + iptables DROP on {{ inventory_hostname }}",
             "status": "CONTAINED"
           }
         mode: '0644'
 
-    - name: Step 4 - Debug Containment Output
+    - name: Step 6 - Debug Containment Output
       ansible.builtin.debug:
-        msg: "Insider threat contained! IP {{ attacker_ip }} dropped on br-edge and ticket created in {{ ticket_dir }}."
+        msg: "[{{ inventory_hostname }}] Insider threat contained! IP {{ effective_ip }} dropped (OVS + iptables) and ticket created in {{ ticket_dir }}."
 
-    - name: Step 5 - Send Insider Threat Alert to Discord
+    - name: Step 7 - Send Insider Threat Alert to Discord
       delegate_to: localhost
       ansible.builtin.uri:
         url: "{{ discord_webhook_url }}"
@@ -50,15 +79,18 @@
         body:
           username: "Edge-SOAR Bot"
           embeds:
-            - title: "CRITICAL: Insider Threat Contained"
+            - title: "CRITICAL: Insider Threat Contained on {{ inventory_hostname }}"
               color: 15158332
               fields:
+                - name: "Edge Node"
+                  value: "`{{ inventory_hostname }} ({{ ansible_host }})`"
+                  inline: true
                 - name: "Source IP"
-                  value: "`{{ attacker_ip }}`"
+                  value: "`{{ effective_ip }}`"
                   inline: true
                 - name: "Trigger"
-                  value: "Wazuh FIM (Rule 550/554 - Honeyfile Tampering)"
+                  value: "Wazuh FIM / auditd (Honeyfile Access or Tampering)"
                   inline: true
                 - name: "Action Taken"
-                  value: "Dropped traffic via OVS (`priority=200, actions=drop`) and generated Helpdesk JSON ticket."
+                  value: "Dropped traffic via OVS (`priority=200`) + `iptables` on {{ inventory_hostname }} and generated Helpdesk JSON ticket."
                   inline: false

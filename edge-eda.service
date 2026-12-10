@@ -1,0 +1,18 @@
+[Unit]
+Description=KLTN Event-Driven Ansible Webhook Listener (Port 5001)
+After=network-online.target wazuh-manager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aira
+WorkingDirectory=/home/aira/kltn/edge-provisioning
+Environment=LC_ALL=C.UTF-8
+Environment=LANG=C.UTF-8
+Environment=PATH=/home/aira/kltn/edge-provisioning/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/home/aira/kltn/edge-provisioning/venv/bin/ansible-rulebook --rulebook /home/aira/kltn/edge-provisioning/webhook_listener.yml -i /home/aira/kltn/edge-provisioning/inventory.yml --verbose
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

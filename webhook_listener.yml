@@ -6,19 +6,35 @@
         host: 0.0.0.0
         port: 5001
   rules:
-    - name: Trigger Deception Flow on Attack
-      condition: event.payload.rule.level >= 10
+    - name: Trigger Deception Flow on External Attack
+      condition: >-
+        event.payload.rule.level >= 10
+        and event.payload.rule.id not in ["550", "554", "100100", "100101", "100102", "100110", "100111", "100112", "100300"]
+        and event.payload.srcip is defined
+      throttle:
+        once_within: 60 seconds
+        group_by_attributes:
+          - event.payload.target_node
+          - event.payload.srcip
       action:
         run_playbook:
           name: /home/aira/kltn/edge-provisioning/deploy_deception.yml
+          copy_files: false
           extra_vars:
             attacker_ip: "{{ event.payload.srcip }}"
+            target_node: "{{ event.payload.target_node | default('pi1') }}"
 
-    - name: Detect sensitive file access or modification
-      condition: event.payload.rule.id == "554" or event.payload.rule.id == "550"
+    - name: Detect Insider Threat - Honeyfile Access or Tampering
+      condition: event.payload.rule.id in ["550", "554", "100300"]
+      throttle:
+        once_within: 30 seconds
+        group_by_attributes:
+          - event.payload.target_node
       action:
         run_playbook:
           name: /home/aira/kltn/edge-provisioning/insider_response.yml
+          copy_files: false
           extra_vars:
-            # Use default filter in case FIM event lacks source IP
+            # Use default filter in case FIM/auditd event lacks source IP
             attacker_ip: "{{ event.payload.srcip | default('10.81.23.99') }}"
+            target_node: "{{ event.payload.target_node | default('pi1') }}"

@@ -1,21 +1,45 @@
 ---
-- name: Phase 2 - Provision Insider Threat Trap (Honey-file)
-  hosts: edge_pi
+- name: Phase 2 - Provision Insider Threat Trap (Honey-file + Wazuh FIM + auditd)
+  hosts: "{{ target_node | default('edge_nodes') }}"
   become: yes
   tasks:
-    - name: Step 1 - Create directory for decoy documents on Edge Node
+    - name: Step 1 - Install auditd for Read/Copy (cat/cp/scp) Detection
+      ansible.builtin.apt:
+        name: auditd
+        state: present
+        update_cache: yes
+
+    - name: Step 2 - Create directory for decoy documents on Edge Node
       ansible.builtin.file:
         path: /opt/finance
         state: directory
         mode: '0755'
 
-    - name: Step 2 - Create Honey-file (Fake Salary Spreadsheet)
+    - name: Step 3 - Create Honey-file (Fake Salary Spreadsheet)
       ansible.builtin.copy:
         content: "ID,Name,Salary\n1,Director,50000000\n2,Manager,30000000\n"
         dest: /opt/finance/bang_luong_2026.xlsx
         mode: '0644'
 
-    - name: Step 3 - Configure Wazuh Agent FIM to monitor the decoy
+    - name: Step 4 - Add auditd Watch Rule for /opt/finance (rwxa)
+      ansible.builtin.copy:
+        dest: /etc/audit/rules.d/99-kltn-honeyfile.rules
+        mode: '0640'
+        content: |
+          # Monitor read, write, execute, and attribute access on Honey-file directory
+          -w /opt/finance -p rwxa -k honeyfile_access
+
+    - name: Step 5 - Load auditd Rules and Ensure Service is Running
+      ansible.builtin.shell: "augenrules --load || auditctl -w /opt/finance -p rwxa -k honeyfile_access"
+      changed_when: false
+
+    - name: Step 6 - Ensure auditd Service is Enabled and Started
+      ansible.builtin.systemd:
+        name: auditd
+        enabled: yes
+        state: started
+
+    - name: Step 7 - Configure Wazuh Agent FIM + audit.log Monitoring
       ansible.builtin.blockinfile:
         path: /var/ossec/etc/ossec.conf
         insertbefore: "</ossec_config>"
@@ -25,8 +49,12 @@
             <!-- Enable real-time monitoring on the decoy directory -->
             <directories check_all="yes" realtime="yes" report_changes="yes">/opt/finance</directories>
           </syscheck>
+          <localfile>
+            <log_format>audit</log_format>
+            <location>/var/log/audit/audit.log</location>
+          </localfile>
 
-    - name: Step 4 - Restart Wazuh Agent on Edge Node
+    - name: Step 8 - Restart Wazuh Agent on Edge Node
       ansible.builtin.systemd:
         name: wazuh-agent
         state: restarted

@@ -7,5 +7,5 @@ terraform {
 }
 
 provider "docker" {
-  host = "ssh://${var.edge_node_user}@${var.edge_node_ip}:22222"
+  host = "ssh://${var.edge_node_user}@${var.edge_node_ip}:${var.edge_ssh_port}"
 }

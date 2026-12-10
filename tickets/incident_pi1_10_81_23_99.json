@@ -1,0 +1,9 @@
+{
+  "ticket_id": "INC-INSIDER-PI1-10812399",
+  "severity": "CRITICAL",
+  "category": "Insider Threat - Honeyfile Access/Tampering (Wazuh FIM 550/554 & auditd 100300)",
+  "source_ip": "10.81.23.99",
+  "target_node": "pi1 (100.127.74.38)",
+  "action_taken": "Blocked via OVS OpenFlow (priority=200) + iptables DROP on pi1",
+  "status": "CONTAINED"
+}

@@ -1,0 +1,64 @@
+---
+- name: Destroy Dynamic Deception Honeypot and Clean Up Rules (Scenario 1.3)
+  hosts: "{{ target_node | default('pi1') }}:&edge_nodes"
+  gather_facts: no
+  vars_files:
+    - /home/aira/kltn/edge-provisioning/secrets.yml
+  vars:
+    tf_dir: /home/aira/kltn/edge-provisioning
+    attacker_ip: ""
+
+  tasks:
+    - name: Step 1 - Sync OVS/iptables Controller Script to Edge Node
+      ansible.builtin.copy:
+        src: /home/aira/kltn/edge-provisioning/ovs_redirect.py
+        dest: /tmp/ovs_redirect.py
+        mode: '0755'
+
+    - name: Step 2 - Clean Up OVS and iptables Rules on Edge Node
+      ansible.builtin.command:
+        cmd: >-
+          python3 /tmp/ovs_redirect.py --action cleanup
+          {% if attacker_ip | length > 0 %}--attacker {{ attacker_ip }}{% else %}--all{% endif %}
+      become: yes
+
+    - name: Step 3 - Select Terraform Workspace for Target Edge Node
+      delegate_to: localhost
+      ansible.builtin.command:
+        cmd: "terraform workspace select -or-create {{ inventory_hostname }}"
+        chdir: "{{ tf_dir }}"
+      changed_when: false
+
+    - name: Step 4 - Destroy Honeypot Infrastructure via Terraform
+      delegate_to: localhost
+      ansible.builtin.command:
+        cmd: >-
+          terraform destroy -auto-approve
+          -var="edge_node_ip={{ ansible_host }}"
+          -var="edge_node_user={{ ansible_user | default('admin') }}"
+          -var="edge_ssh_port={{ ansible_port | default(22222) }}"
+        chdir: "{{ tf_dir }}"
+      register: tf_destroy_result
+
+    - name: Step 5 - Notify Discord of Honeypot Cleanup
+      delegate_to: localhost
+      ansible.builtin.uri:
+        url: "{{ discord_webhook_url }}"
+        method: POST
+        body_format: json
+        status_code: [200, 204]
+        body:
+          username: "Edge-SOAR Bot"
+          embeds:
+            - title: "CLEANUP: Honeypot Destroyed on {{ inventory_hostname }}"
+              color: 3066993
+              fields:
+                - name: "Edge Node"
+                  value: "`{{ inventory_hostname }} ({{ ansible_host }})`"
+                  inline: true
+                - name: "Cleaned Scope"
+                  value: "{{ attacker_ip if attacker_ip | length > 0 else 'All active redirect rules' }}"
+                  inline: true
+                - name: "Action Taken"
+                  value: "OVS/iptables rules removed and Terraform workspace `{{ inventory_hostname }}` destroyed `honeypot-cowrie` + `honey_net`."
+                  inline: false

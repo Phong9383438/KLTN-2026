@@ -1,0 +1,70 @@
+---
+- name: Provision Edge Hardware Guardrail Daemon (Scenarios 4.1 & 4.2)
+  hosts: "{{ target_node | default('edge_nodes') }}"
+  become: yes
+  vars_files:
+    - /home/aira/kltn/edge-provisioning/secrets.yml
+
+  tasks:
+    - name: Step 1 - Install stress-ng for Guardrail Testing
+      ansible.builtin.apt:
+        name: stress-ng
+        state: present
+        update_cache: yes
+
+    - name: Step 2 - Install OVS/iptables Controller Script to /usr/local/bin
+      ansible.builtin.copy:
+        src: /home/aira/kltn/edge-provisioning/ovs_redirect.py
+        dest: /usr/local/bin/ovs_redirect.py
+        mode: '0755'
+
+    - name: Step 3 - Install Guardrail Monitor Daemon Script
+      ansible.builtin.copy:
+        src: /home/aira/kltn/edge-provisioning/guardrail_monitor.py
+        dest: /usr/local/bin/guardrail_monitor.py
+        mode: '0755'
+
+    - name: Step 4 - Configure Guardrail Environment File
+      ansible.builtin.copy:
+        dest: /etc/default/kltn-guardrail
+        mode: '0600'
+        content: |
+          NODE_NAME={{ inventory_hostname }}
+          NODE_IP={{ ansible_host }}
+          CPU_THRESHOLD=80
+          RAM_THRESHOLD=90
+          SUSTAIN_SECONDS=30
+          RECOVER_CPU=50
+          RECOVER_RAM=70
+          RECOVER_SECONDS=15
+          OVS_BRIDGE=br-edge
+          HONEYPOT_NAME=honeypot-cowrie
+          OVS_SCRIPT=/usr/local/bin/ovs_redirect.py
+          DISCORD_WEBHOOK_URL={{ discord_webhook_url }}
+
+    - name: Step 5 - Create kltn-guardrail systemd Service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/kltn-guardrail.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=KLTN Edge Hardware Resource Guardrail Daemon (CPU/RAM 30s)
+          After=network-online.target docker.service openvswitch-switch.service
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          EnvironmentFile=/etc/default/kltn-guardrail
+          ExecStart=/usr/bin/python3 /usr/local/bin/guardrail_monitor.py
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Step 6 - Enable and Start kltn-guardrail Service
+      ansible.builtin.systemd:
+        name: kltn-guardrail
+        daemon_reload: yes
+        enabled: yes
+        state: restarted

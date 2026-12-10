@@ -3,10 +3,21 @@ import sys
 import json
 import urllib.request
 
+# Map Wazuh agent hostname -> Ansible inventory host (pi1..pi3)
+AGENT_NODE_MAP = {
+    "admin": "pi1",
+    "edge-pi-1": "pi1",
+    "edge-pi-01": "pi1",
+    "edge-pi-2": "pi2",
+    "edge-pi-02": "pi2",
+    "edge-pi-3": "pi3",
+    "edge-pi-03": "pi3",
+}
+
 alert_file = sys.argv[1]
 hook_url = sys.argv[3]
 
-with open(alert_file, "r") as f:
+with open(alert_file, "r", encoding="utf-8") as f:
     alert_data = json.load(f)
 
 # Normalize srcip to top-level for webhook_listener.yml
@@ -15,11 +26,21 @@ src_ip = alert_data.get("srcip") or data.get("src_ip") or data.get("srcip")
 if src_ip:
     alert_data["srcip"] = src_ip
 
+# Normalize agent name / target edge node for multi-Pi routing
+agent = alert_data.get("agent", {})
+agent_name = agent.get("name", "")
+agent_ip = agent.get("ip", "")
+if agent_name:
+    alert_data["agent_name"] = agent_name
+    alert_data["target_node"] = AGENT_NODE_MAP.get(agent_name, agent_name)
+if agent_ip:
+    alert_data["agent_ip"] = agent_ip
+
 req = urllib.request.Request(
     hook_url,
     data=json.dumps(alert_data).encode("utf-8"),
     headers={"Content-Type": "application/json"},
-    method="POST"
+    method="POST",
 )
 
 try:

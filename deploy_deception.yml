@@ -1,60 +1,100 @@
 ---
-- name: Execute Dynamic Deception with CPU Guardrails
-  hosts: edge_nodes
+- name: Execute Dynamic Deception with CPU & RAM Guardrails
+  hosts: "{{ target_node | default('pi1') }}:&edge_nodes"
   gather_facts: no
   vars_files:
     - /home/aira/kltn/edge-provisioning/secrets.yml
   vars:
     cpu_threshold: 80
+    ram_threshold: 90
+    tf_dir: /home/aira/kltn/edge-provisioning
 
   tasks:
-    # Measure current CPU usage on Raspberry Pi
+    # Measure current CPU and RAM usage on target Raspberry Pi
     - name: Guardrail Check - Measure Raspberry Pi CPU Usage
       ansible.builtin.shell: "vmstat 1 2 | tail -1 | awk '{print 100 - $15}'"
       register: cpu_check
       changed_when: false
 
-    - name: Set CPU Usage Fact
+    - name: Guardrail Check - Measure Raspberry Pi RAM Usage
+      ansible.builtin.shell: "free | awk '/^Mem:/ {printf \"%.0f\", (($2 - $7) / $2) * 100}'"
+      register: ram_check
+      changed_when: false
+
+    - name: Set Resource Usage Facts
       ansible.builtin.set_fact:
         pi_cpu_usage: "{{ cpu_check.stdout | trim | int }}"
+        pi_ram_usage: "{{ ram_check.stdout | trim | int }}"
 
-    - name: Display Current Edge Node CPU Usage
+    - name: Display Current Edge Node Resource Usage
       ansible.builtin.debug:
-        msg: "Current Raspberry Pi CPU usage: {{ pi_cpu_usage }}% (Threshold: {{ cpu_threshold }}%)"
+        msg: >-
+          [{{ inventory_hostname }} - {{ ansible_host }}]
+          CPU: {{ pi_cpu_usage }}% (Threshold: {{ cpu_threshold }}%),
+          RAM: {{ pi_ram_usage }}% (Threshold: {{ ram_threshold }}%)
 
-    # Branch A: Normal mode (CPU <= 80%)
-    - name: Normal Mode - Deploy Honeypot and Redirect Traffic
-      when: pi_cpu_usage | int <= cpu_threshold
+    - name: Sync OVS/iptables Controller Script to Edge Node
+      ansible.builtin.copy:
+        src: /home/aira/kltn/edge-provisioning/ovs_redirect.py
+        dest: /tmp/ovs_redirect.py
+        mode: '0755'
+
+    # Branch A: Normal mode (CPU <= 80% AND RAM <= 90%)
+    - name: Normal Mode - Deploy Honeypot and Redirect Traffic (Port 22 -> 2222)
+      when: (pi_cpu_usage | int <= cpu_threshold) and (pi_ram_usage | int <= ram_threshold)
       block:
-        - name: Step 1 - Provision Honeypot via Terraform
-          delegate_to: localhost
+        - name: Step 1a - Check if Cowrie Honeypot is Already Running on honey_net
           ansible.builtin.command:
-            cmd: terraform apply -auto-approve
-            chdir: /home/aira/kltn/edge-provisioning
-          register: tf_result
+            cmd: !unsafe "docker inspect -f '{{.State.Running}}|{{if index .NetworkSettings.Networks \"honey_net\"}}{{(index .NetworkSettings.Networks \"honey_net\").IPAddress}}{{end}}' honeypot-cowrie"
+          become: yes
+          register: cowrie_status
+          failed_when: false
+          changed_when: false
 
-        - name: Step 2 - Sync OVS Redirect Script to Edge Node
-          ansible.builtin.copy:
-            src: /home/aira/kltn/edge-provisioning/ovs_redirect.py
-            dest: /tmp/ovs_redirect.py
-            mode: '0755'
+        - name: Step 1b - Provision Honeypot via Terraform (Only if Not Running on honey_net)
+          when: cowrie_status.rc != 0 or not (cowrie_status.stdout | trim).startswith('true|10.10.10.')
+          block:
+            - name: Select or Create Terraform Workspace for Edge Node
+              delegate_to: localhost
+              ansible.builtin.command:
+                cmd: "terraform workspace select -or-create {{ inventory_hostname }}"
+                chdir: "{{ tf_dir }}"
+              changed_when: false
 
-        - name: Step 3 - Get newly created Honeypot IP
+            - name: Apply Terraform Configuration for Edge Node
+              delegate_to: localhost
+              ansible.builtin.command:
+                cmd: >-
+                  terraform apply -auto-approve
+                  -var="edge_node_ip={{ ansible_host }}"
+                  -var="edge_node_user={{ ansible_user | default('admin') }}"
+                  -var="edge_ssh_port={{ ansible_port | default(22222) }}"
+                chdir: "{{ tf_dir }}"
+              register: tf_result
+
+        - name: Step 2 - Get Active Honeypot IP
           ansible.builtin.command:
             cmd: !unsafe "docker inspect -f '{{range.NetworkSettings.Networks}}{{.IPAddress}}{{end}}' honeypot-cowrie"
           become: yes
           register: honeypot_ip_output
+          changed_when: false
 
         - name: Set Honeypot IP variable
           ansible.builtin.set_fact:
-            honeypot_ip: "{{ honeypot_ip_output.stdout }}"
+            honeypot_ip: "{{ honeypot_ip_output.stdout | trim }}"
 
-        - name: Step 4 - Execute Python OVS Redirect Script dynamically
+        - name: Step 3 - Redirect Attacker Port 22 -> Cowrie 2222 (OVS + iptables DNAT)
           ansible.builtin.command:
-            cmd: "python3 /tmp/ovs_redirect.py --attacker {{ attacker_ip }} --honeypot {{ honeypot_ip }} --port 2222"
+            cmd: >-
+              python3 /tmp/ovs_redirect.py
+              --action redirect
+              --attacker {{ attacker_ip }}
+              --honeypot {{ honeypot_ip }}
+              --port 22
+              --dst-port 2222
           become: yes
 
-        - name: Step 5 - Send Deception Alert to Discord
+        - name: Step 4 - Send Deception Alert to Discord
           delegate_to: localhost
           ansible.builtin.uri:
             url: "{{ discord_webhook_url }}"
@@ -64,29 +104,45 @@
             body:
               username: "Edge-SOAR Bot"
               embeds:
-                - title: "ALERT: Dynamic Deception Activated (CPU: {{ pi_cpu_usage }}%)"
+                - title: "ALERT: Dynamic Deception Activated on {{ inventory_hostname }}"
                   color: 15105570
                   fields:
-                    - name: "Attacker IP"
-                      value: "{{ attacker_ip }}"
+                    - name: "Edge Node"
+                      value: "`{{ inventory_hostname }} ({{ ansible_host }})`"
                       inline: true
-                    - name: "Honeypot Target"
-                      value: "{{ honeypot_ip }}:2222"
+                    - name: "CPU / RAM"
+                      value: "CPU: {{ pi_cpu_usage }}% | RAM: {{ pi_ram_usage }}%"
+                      inline: true
+                    - name: "Attacker IP"
+                      value: "`{{ attacker_ip }}`"
+                      inline: true
+                    - name: "Honeypot Redirect"
+                      value: "Port `22` -> `{{ honeypot_ip }}:2222`"
                       inline: true
                     - name: "Action Taken"
-                      value: "CPU within safe limits. Terraform deployed Cowrie and OVS redirected traffic."
+                      value: "Resources within safe limits. Cowrie ready on `honey_net` and traffic redirected via OVS + iptables DNAT."
                       inline: false
 
-    # Branch B: Guardrail mode (CPU > 80%)
-    - name: Guardrail Mode - Halt Deception and Drop Attacker IP Directly
-      when: pi_cpu_usage | int > cpu_threshold
+    # Branch B: Guardrail mode (CPU > 80% OR RAM > 90%)
+    - name: Guardrail Mode - Stop Honeypot and Drop Attacker IP Directly
+      when: (pi_cpu_usage | int > cpu_threshold) or (pi_ram_usage | int > ram_threshold)
       block:
-        - name: Guardrail Action - Block Attacker IP on OVS
+        - name: Guardrail Action 1 - Stop Cowrie Container to Free Resources
           ansible.builtin.command:
-            cmd: "ovs-ofctl add-flow br-edge priority=250,ip,nw_src={{ attacker_ip }},actions=drop"
+            cmd: "docker stop honeypot-cowrie"
+          become: yes
+          failed_when: false
+
+        - name: Guardrail Action 2 - Drop Attacker IP via OVS (priority=250) + iptables
+          ansible.builtin.command:
+            cmd: >-
+              python3 /tmp/ovs_redirect.py
+              --action drop
+              --attacker {{ attacker_ip }}
+              --priority 250
           become: yes
 
-        - name: Guardrail Alert - Send High CPU Protection Alert to Discord
+        - name: Guardrail Alert - Send Overload Protection Alert to Discord
           delegate_to: localhost
           ansible.builtin.uri:
             url: "{{ discord_webhook_url }}"
@@ -96,15 +152,18 @@
             body:
               username: "Edge-SOAR Guardrail"
               embeds:
-                - title: "GUARDRAIL TRIGGERED: High CPU ({{ pi_cpu_usage }}%)"
+                - title: "GUARDRAIL TRIGGERED on {{ inventory_hostname }}: Resource Overload"
                   color: 10038562
                   fields:
+                    - name: "Edge Node"
+                      value: "`{{ inventory_hostname }} ({{ ansible_host }})`"
+                      inline: true
                     - name: "Blocked IP"
-                      value: "{{ attacker_ip }}"
+                      value: "`{{ attacker_ip }}`"
                       inline: true
-                    - name: "Edge Node CPU"
-                      value: "{{ pi_cpu_usage }}% (Threshold: {{ cpu_threshold }}%)"
-                      inline: true
+                    - name: "CPU / RAM"
+                      value: "CPU: {{ pi_cpu_usage }}% (max {{ cpu_threshold }}%) | RAM: {{ pi_ram_usage }}% (max {{ ram_threshold }}%)"
+                      inline: false
                     - name: "Action Taken"
-                      value: "Honeypot provisioning halted to protect Raspberry Pi. Attacker IP dropped on br-edge (priority=250)."
+                      value: "Stopped `honeypot-cowrie` and enforced hard DROP (OVS priority=250 + iptables) to protect {{ inventory_hostname }}."
                       inline: false
